@@ -198,7 +198,7 @@ public actor FilesystemMeetingStore: MeetingStore {
     }
 
     public func updateMeeting(_ meeting: Meeting) async throws {
-        guard var url = meetingIndex[meeting.id] else {
+        guard let url = meetingIndex[meeting.id] else {
             throw MeetingStoreError.meetingNotFound(meeting.id)
         }
 
@@ -218,38 +218,8 @@ public actor FilesystemMeetingStore: MeetingStore {
         )
         try AtomicWriter.write(Data(md.utf8), to: mf.transcriptURL)
 
-        // Auto-move based on person (for 1:1s) or org.
-        // For 1:1 meetings, person folder takes priority over org folder.
-        let currentParent = url.deletingLastPathComponent()
-        var targetFolder: URL?
-
-        // 1. Person-based routing for 1:1s — highest priority.
-        if let person = meeting.person, !person.isEmpty {
-            if let personFolder = personIndex[person.lowercased()] {
-                targetFolder = personFolder
-            } else {
-                targetFolder = findFolderByName(matching: person, in: cachedTree)
-            }
-        }
-
-        // 2. Org-based routing (only if person routing didn't match).
-        if targetFolder == nil, let org = meeting.org, !org.isEmpty {
-            if let orgFolder = orgIndex[org.lowercased()] {
-                targetFolder = orgFolder
-            } else {
-                targetFolder = findFolderByName(matching: org, in: cachedTree)
-            }
-        }
-
-        // Move if we found a target that differs from the current parent.
-        if let targetFolder,
-           targetFolder.standardizedFileURL != currentParent.standardizedFileURL {
-            let dest = uniqueURL(parent: targetFolder, base: url.lastPathComponent)
-            try FileManager.default.moveItem(at: url, to: dest)
-            url = dest
-            meetingIndex[meeting.id] = dest
-            try updateFolderRelativePath(for: meeting, at: dest)
-        }
+        // Saving details never moves a meeting: where it lives is decided by
+        // `MeetingFiler` (or the user), not as a side effect of an edit.
 
         // Rename the folder to match updated metadata (person name, title, etc.).
         let expectedName = meetingFolderName(for: meeting)

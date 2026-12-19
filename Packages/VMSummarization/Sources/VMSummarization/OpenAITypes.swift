@@ -5,10 +5,15 @@ struct OpenAIChatRequest: Encodable {
         let role: String
         let content: String
     }
+    struct ResponseFormat: Encodable {
+        let type: String
+    }
     let model: String
     let messages: [Message]
     let stream: Bool
     let temperature: Double?
+    /// `{"type": "json_object"}` switches on JSON mode.
+    let response_format: ResponseFormat?
 }
 
 struct OpenAIChatStreamChunk: Decodable {

@@ -62,7 +62,10 @@ extension CalendarEvent {
             : externalID
 
         // Extract attendee display names, falling back to email local-part.
+        // The user is left out: they're on every event, and a 1:1 would otherwise
+        // be filed under their own name.
         let names: [String] = (ekEvent.attendees ?? []).compactMap { participant in
+            if participant.isCurrentUser { return nil }
             if let name = participant.name, !name.isEmpty {
                 return name
             }

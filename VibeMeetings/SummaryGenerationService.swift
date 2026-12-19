@@ -108,6 +108,7 @@ final class SummaryGenerationService {
                 // Persist completed summary. If it can't be saved the job has
                 // failed — don't announce a summary that isn't on disk.
                 try await store.writeSummary(job.partialSummary, for: meetingID)
+                await Self.recordEngine(type(of: engine).kind, modelId: modelId, for: meetingID, in: store)
                 job.complete()
 
                 // Post a local notification unless silent (auto-generated) or disabled in settings.
@@ -124,6 +125,16 @@ final class SummaryGenerationService {
         }
         tasks[meetingID] = task
         return task
+    }
+
+    /// Notes which engine and model wrote the summary, so the meeting's Details can say. Best effort:
+    /// the summary is already saved, and the meeting is re-read so a rename made meanwhile isn't undone.
+    private static func recordEngine(_ kind: String, modelId: String, for meetingID: UUID, in store: any MeetingStore) async {
+        guard var meeting = try? await store.openMeeting(id: meetingID).meeting else { return }
+        let ref = EngineRef(kind: kind, version: modelId)
+        guard meeting.summarizationEngine != ref else { return }
+        meeting.summarizationEngine = ref
+        try? await store.updateMeeting(meeting)
     }
 
     // MARK: - Templates

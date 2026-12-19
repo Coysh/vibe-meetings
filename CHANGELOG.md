@@ -6,6 +6,15 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 versioned with [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+### Fixed
+- **Saving a meeting's details no longer moves it to another folder.** Every save quietly re-filed the meeting by its person or organisation, so choosing "Keep where it is" in the Organise or post-recording sheet was overridden, and a folder you picked could be skipped. Only filing (and you) now decide where a meeting lives; the folder is still renamed to follow the title
+- A 1:1 is no longer filed under your own name: you're left out of the attendees taken from a calendar event
+- **Long meetings on Ollama.** Ollama was never told how much context to use, so it quietly dropped the start of a long transcript and the summary came from the tail. Each request now sizes the context to the meeting (within what the model supports, up to 32k tokens). A meeting too long even for that is condensed part by part, in order, and the summary is written from those notes
+- The OpenAI model list no longer offers speech, image, embedding, realtime and other models that can't write a summary
+
+### Changed
+- Meeting Details now says which engine and model wrote the summary ("Summary by OpenAI · gpt-5-mini"). Meetings summarised before this don't show it until their summary is next written
+- Under the hood, every summary engine now answers through one `chat` call (with an optional JSON mode), which the coming filing, title and chat features build on
 
 ## [1.11.1] - 2026-11-10
 ### Fixed

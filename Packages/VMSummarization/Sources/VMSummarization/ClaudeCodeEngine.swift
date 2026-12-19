@@ -363,13 +363,33 @@ public final class ClaudeCodeEngine: SummarizationEngine, @unchecked Sendable {
         userNotes: String? = nil,
         customPrompt: String? = nil
     ) -> AsyncThrowingStream<String, Error> {
+        let speakerNames = Dictionary(meeting.participants.map { ($0.id, $0.displayName) }, uniquingKeysWith: { first, _ in first })
+        let body = PromptLoader.renderTranscript(transcript, speakerNames: speakerNames, meeting: meeting, userNotes: userNotes)
+        let system = PromptLoader.systemPrompt(style: style, bundle: self.promptBundle, customPrompt: customPrompt)
+        return chat(messages: [.system(system), .user(body)], modelId: modelId, options: ChatOptions())
+    }
+
+    /// A single request with no tools: system messages become the system prompt, the rest go in on stdin.
+    public func chat(
+        messages: [ChatMessage],
+        modelId: String,
+        options: ChatOptions
+    ) -> AsyncThrowingStream<String, Error> {
         AsyncThrowingStream { continuation in
             let task = Task {
                 do {
                     guard let executable = ClaudeCodeCLI.locate() else { throw Self.notInstalled }
-                    let speakerNames = Dictionary(meeting.participants.map { ($0.id, $0.displayName) }, uniquingKeysWith: { first, _ in first })
-                    let body = PromptLoader.renderTranscript(transcript, speakerNames: speakerNames, meeting: meeting, userNotes: userNotes)
-                    let system = PromptLoader.systemPrompt(style: style, bundle: self.promptBundle, customPrompt: customPrompt)
+
+                    var system = messages.filter { $0.role == .system }.map(\.content).joined(separator: "\n\n")
+                    if options.json {
+                        // The CLI has no JSON mode, so ask for it.
+                        system += "\n\nReply with a single JSON object and nothing else: no code fence, no commentary."
+                    }
+                    let turns = messages.filter { $0.role != .system }
+                    // One user message is sent as it is; a conversation is laid out as turns.
+                    let input = turns.count == 1 && turns[0].role == .user
+                        ? turns[0].content
+                        : turns.map { ($0.role == .user ? "User" : "Assistant") + ":\n" + $0.content }.joined(separator: "\n\n")
 
                     let arguments = self.arguments(modelId: modelId, systemPrompt: system, tools: [], allowedTools: [], budgetUSD: nil)
                     var sawText = false
@@ -377,7 +397,7 @@ public final class ClaudeCodeEngine: SummarizationEngine, @unchecked Sendable {
                     for try await event in ClaudeCodeRunner.run(
                         executable: executable,
                         arguments: arguments,
-                        stdin: Data(body.utf8),
+                        stdin: Data(input.utf8),
                         workingDirectory: ClaudeCodeCLI.scratchDirectory()
                     ) {
                         switch event {

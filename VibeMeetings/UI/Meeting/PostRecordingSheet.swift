@@ -199,7 +199,7 @@ struct PostRecordingSheet: View {
             if let target = try await filer.destination(
                 for: folderChoice, newFolderPath: newFolderPath, meeting: m, folders: availableFolders
             ) {
-                try await filer.move(meetingID: m.id, currentFolder: meetingFolderURL, to: target)
+                try await filer.move(meetingID: m.id, to: target)
             }
         }
 

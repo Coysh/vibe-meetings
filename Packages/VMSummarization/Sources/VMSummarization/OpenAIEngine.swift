@@ -1,4 +1,5 @@
 import Foundation
+import os
 import VMCore
 
 /// `SummarizationEngine` backed by the OpenAI Chat Completions API.
@@ -7,6 +8,8 @@ import VMCore
 public final class OpenAIEngine: SummarizationEngine, @unchecked Sendable {
     public static let kind = "openai"
     public let displayName = "OpenAI"
+
+    private static let log = Logger(subsystem: "com.vibe.meetings", category: "OpenAI")
 
     private let apiKey: String
     private let baseURL: URL
@@ -57,13 +60,20 @@ public final class OpenAIEngine: SummarizationEngine, @unchecked Sendable {
         req.timeoutInterval = 15
         let (data, _) = try await session.data(for: req)
         let resp = try JSONDecoder().decode(OpenAIModelsResponse.self, from: data)
-        // Filter to GPT chat models only
-        let chatModels = resp.data.filter {
-            $0.id.hasPrefix("gpt-") || $0.id.hasPrefix("o")
-        }.sorted { $0.id < $1.id }
+        let chatModels = resp.data.filter { Self.isChatModel($0.id) }.sorted { $0.id < $1.id }
         return chatModels.map {
             SummarizationModelInfo(id: $0.id, displayName: $0.id)
         }
+    }
+
+    /// `gpt-…` and `o1`/`o3`-style reasoning models that answer chat requests. The listing also
+    /// holds speech, image, embedding and realtime models, which would only fail here.
+    static func isChatModel(_ id: String) -> Bool {
+        let lower = id.lowercased()
+        let isFamily = lower.hasPrefix("gpt-") || lower.range(of: #"^o\d"#, options: .regularExpression) != nil
+        guard isFamily else { return false }
+        let notChat = ["audio", "realtime", "tts", "transcribe", "image", "search", "embedding", "moderation", "instruct", "codex"]
+        return !notChat.contains { lower.contains($0) }
     }
 
     public func summarize(
@@ -74,23 +84,30 @@ public final class OpenAIEngine: SummarizationEngine, @unchecked Sendable {
         userNotes: String? = nil,
         customPrompt: String? = nil
     ) -> AsyncThrowingStream<String, Error> {
+        let speakerNames = Dictionary(
+            meeting.participants.map { ($0.id, $0.displayName) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        let body = PromptLoader.renderTranscript(transcript, speakerNames: speakerNames, meeting: meeting, userNotes: userNotes)
+        let system = PromptLoader.systemPrompt(style: style, bundle: self.promptBundle, customPrompt: customPrompt)
+        return chat(messages: [.system(system), .user(body)], modelId: modelId, options: ChatOptions())
+    }
+
+    public func chat(
+        messages: [ChatMessage],
+        modelId: String,
+        options: ChatOptions
+    ) -> AsyncThrowingStream<String, Error> {
         AsyncThrowingStream { continuation in
             let task = Task {
                 do {
-                    let speakerNames = Dictionary(
-                        uniqueKeysWithValues: meeting.participants.map { ($0.id, $0.displayName) }
-                    )
-                    let body = PromptLoader.renderTranscript(transcript, speakerNames: speakerNames, meeting: meeting, userNotes: userNotes)
-                    let system = PromptLoader.systemPrompt(style: style, bundle: self.promptBundle, customPrompt: customPrompt)
-
+                    // No temperature: the current models only accept their default.
                     let chatReq = OpenAIChatRequest(
                         model: modelId,
-                        messages: [
-                            .init(role: "system", content: system),
-                            .init(role: "user", content: body)
-                        ],
+                        messages: messages.map { .init(role: $0.role.rawValue, content: $0.content) },
                         stream: true,
-                        temperature: nil
+                        temperature: nil,
+                        response_format: options.json ? .init(type: "json_object") : nil
                     )
 
                     let encodedBody = try JSONEncoder().encode(chatReq)
@@ -98,7 +115,6 @@ public final class OpenAIEngine: SummarizationEngine, @unchecked Sendable {
                     // Retry with exponential backoff for rate-limit (429) errors.
                     let maxRetries = 4
                     var attempt = 0
-                    var lastCode = 0
 
                     while true {
                         var req = URLRequest(url: self.baseURL.appendingPathComponent("chat/completions"))
@@ -108,12 +124,11 @@ public final class OpenAIEngine: SummarizationEngine, @unchecked Sendable {
                         req.timeoutInterval = 600
                         req.httpBody = encodedBody
 
-                        print("[OpenAI] requesting chat/completions with model=\(modelId) (attempt \(attempt + 1))")
+                        Self.log.debug("chat/completions model=\(modelId, privacy: .public) attempt \(attempt + 1)")
                         let (bytes, response) = try await self.session.bytes(for: req)
                         guard let http = response as? HTTPURLResponse else {
                             throw SummarizationEngineError.requestFailed("Invalid response from OpenAI")
                         }
-                        lastCode = http.statusCode
 
                         if (200..<300).contains(http.statusCode) {
                             // Success — stream the response.
@@ -133,7 +148,7 @@ public final class OpenAIEngine: SummarizationEngine, @unchecked Sendable {
                             let retryAfter = http.value(forHTTPHeaderField: "Retry-After")
                                 .flatMap(Double.init) ?? Double(1 << attempt)
                             let delay = min(retryAfter, 60.0)
-                            print("[OpenAI] rate limited (429), retrying in \(delay)s (attempt \(attempt + 1)/\(maxRetries))")
+                            Self.log.notice("rate limited (429), retrying in \(delay, privacy: .public)s (attempt \(attempt + 1)/\(maxRetries))")
                             try await Task.sleep(for: .seconds(delay))
                             attempt += 1
                             continue
@@ -144,7 +159,7 @@ public final class OpenAIEngine: SummarizationEngine, @unchecked Sendable {
                                 errorBody += line
                                 if errorBody.count > 500 { break }
                             }
-                            print("[OpenAI] request failed with HTTP \(http.statusCode): \(errorBody)")
+                            Self.log.error("request failed with HTTP \(http.statusCode): \(errorBody, privacy: .public)")
                             if http.statusCode == 400 {
                                 throw SummarizationEngineError.requestFailed("OpenAI rejected the request (model=\(modelId)). Check the model name in Settings > Engines. Error: \(errorBody)")
                             }

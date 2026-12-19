@@ -51,6 +51,34 @@ Rules:
 - Output Markdown only, no code fences around the whole document.
 """
 
+    /// The "Meeting info" block that precedes a transcript: title, date, type, people, duration.
+    public static func renderMeetingInfo(_ m: Meeting) -> String {
+        var out = ""
+        out += "## Meeting info\n"
+        out += "- **Title:** \(m.title)\n"
+        out += "- **Date:** \(m.startedAt.formatted(date: .abbreviated, time: .shortened))\n"
+        if let type = m.meetingType {
+            out += "- **Type:** \(type == .oneOnOne ? "1:1" : "Group meeting")\n"
+        }
+        if let org = m.org {
+            out += "- **Organisation:** \(org)\n"
+        }
+        if let attendees = m.attendees, !attendees.isEmpty {
+            out += "- **Attendees:** \(attendees.joined(separator: ", "))\n"
+        }
+        if let labels = m.labels, !labels.isEmpty {
+            out += "- **Labels:** \(labels.joined(separator: ", "))\n"
+        }
+        if let dur = m.duration {
+            out += "- **Duration:** \(dur.formattedDuration)\n"
+        }
+        if !m.participants.isEmpty {
+            out += "- **Speakers:** \(m.participants.map(\.displayName).joined(separator: ", "))\n"
+        }
+        out += "\n---\n\n"
+        return out
+    }
+
     /// Renders a transcript as the user message: speaker-labelled blocks with timestamps,
     /// matching the body of `transcript.md` (no front-matter).
     /// Includes meeting metadata and user notes as context for the LLM.
@@ -63,30 +91,7 @@ Rules:
         var out = ""
 
         // Prepend meeting metadata so the LLM has context.
-        if let m = meeting {
-            out += "## Meeting info\n"
-            out += "- **Title:** \(m.title)\n"
-            out += "- **Date:** \(m.startedAt.formatted(date: .abbreviated, time: .shortened))\n"
-            if let type = m.meetingType {
-                out += "- **Type:** \(type == .oneOnOne ? "1:1" : "Group meeting")\n"
-            }
-            if let org = m.org {
-                out += "- **Organisation:** \(org)\n"
-            }
-            if let attendees = m.attendees, !attendees.isEmpty {
-                out += "- **Attendees:** \(attendees.joined(separator: ", "))\n"
-            }
-            if let labels = m.labels, !labels.isEmpty {
-                out += "- **Labels:** \(labels.joined(separator: ", "))\n"
-            }
-            if let dur = m.duration {
-                out += "- **Duration:** \(dur.formattedDuration)\n"
-            }
-            if !m.participants.isEmpty {
-                out += "- **Speakers:** \(m.participants.map(\.displayName).joined(separator: ", "))\n"
-            }
-            out += "\n---\n\n"
-        }
+        if let m = meeting { out += renderMeetingInfo(m) }
 
         out += "## Transcript\n\n"
 
@@ -103,6 +108,44 @@ Rules:
             out += "---\n\n"
             out += "## User's own notes\n\n"
             out += notes + "\n"
+        }
+        return out
+    }
+
+    // MARK: Long meetings
+
+    /// System prompt for condensing one part of a transcript that is too long to send whole.
+    public static func chunkNotesPrompt(part: Int, of total: Int) -> String {
+        """
+        You are condensing part \(part) of \(total) of a long meeting transcript, in order, so that a later step can \
+        write the meeting's summary from all the parts. Speakers are labelled as in the transcript ("You" is the \
+        user's microphone; everyone else is on system audio). Keep the labels.
+
+        Write terse Markdown bullets that keep, with who said or owns each: every decision, commitment and action \
+        item (and who it's for), every number, date, name and deadline, every open question, and the main points \
+        of each topic. Drop greetings, filler and repetition. Only use what is in the transcript.
+
+        Do not summarise the meeting as a whole, and do not add a preamble or a conclusion.
+        """
+    }
+
+    /// The user message for the final step of a long meeting: the condensed parts stand in for the transcript.
+    public static func renderCondensedNotes(
+        meeting: Meeting?,
+        parts: [(range: String, notes: String)],
+        userNotes: String?
+    ) -> String {
+        var out = ""
+        if let meeting { out += renderMeetingInfo(meeting) }
+        out += "## Notes condensed from the transcript\n\n"
+        out += "The transcript was too long to send in one piece, so it was condensed, in order, into the notes below. "
+        out += "Write the summary as you would from the full transcript.\n\n"
+        for (i, part) in parts.enumerated() {
+            out += "### Part \(i + 1) of \(parts.count) (\(part.range))\n\n"
+            out += part.notes.trimmingCharacters(in: .whitespacesAndNewlines) + "\n\n"
+        }
+        if let notes = userNotes?.trimmingCharacters(in: .whitespacesAndNewlines), !notes.isEmpty {
+            out += "---\n\n## User's own notes\n\n" + notes + "\n"
         }
         return out
     }

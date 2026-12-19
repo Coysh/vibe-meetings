@@ -20,7 +20,14 @@ struct OllamaTagDetails: Decodable {
 }
 
 struct OllamaShowRequest: Encodable {
+    /// Older servers read `name`, newer ones `model`.
     let name: String
+    let model: String
+
+    init(name: String) {
+        self.name = name
+        self.model = name
+    }
 }
 
 struct OllamaShowResponse: Decodable {
@@ -40,6 +47,8 @@ struct OllamaChatRequest: Encodable {
     let model: String
     let messages: [Message]
     let stream: Bool
+    /// "json" switches on Ollama's JSON mode.
+    let format: String?
     let options: Options?
 }
 
