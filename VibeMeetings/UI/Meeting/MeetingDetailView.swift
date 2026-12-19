@@ -24,7 +24,7 @@ struct MeetingDetailView: View {
     @State private var showImportTranscript = false
     @State private var importTranscriptText = ""
     @State private var isSearchingTranscript = false
-    @State private var showInfo = false
+    @State private var showPeople = false
     /// What the summary engine proposed for this meeting, while the user hasn't decided.
     @State private var filingSuggestion: FilingSuggestion?
     @State private var pendingConfirmation: Confirmation?
@@ -113,6 +113,16 @@ struct MeetingDetailView: View {
     private var displaySummary: String {
         let partial = summaryJob?.partialSummary ?? ""
         return isSummarizing ? partial : (partial.isEmpty ? summary : partial)
+    }
+
+    /// Ticks (or unticks) a task in the saved summary, writing it straight back to summary.md.
+    private func toggleSummaryCheckbox(line: Int) {
+        // Only the saved summary: a line number from a summary still being written would point at the wrong text.
+        guard displaySummary == summary, let updated = MarkdownBlocks.toggleCheckbox(in: summary, line: line) else { return }
+        summary = updated
+        Task {
+            await env.attempt("save the summary") { try await env.meetingStore.writeSummary(updated, for: meetingID) }
+        }
     }
 
     /// Header, tabs and content share one centred column.
@@ -339,7 +349,7 @@ struct MeetingDetailView: View {
                     Image(systemName: "chevron.left")
                         .font(.system(size: 15, weight: .semibold))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.icon)
                 .keyboardShortcut("[", modifiers: .command)
                 .help("Back (⌘[)")
                 .accessibilityLabel("Back")
@@ -353,7 +363,13 @@ struct MeetingDetailView: View {
                 Spacer(minLength: Tokens.Space.m)
 
                 let people = peopleNames(meeting)
-                if !people.isEmpty { AvatarStack(names: people) }
+                if !people.isEmpty {
+                    Button { showPeople.toggle() } label: { AvatarStack(names: people) }
+                        .buttonStyle(.icon)
+                        .help(people.joined(separator: ", "))
+                        .accessibilityLabel("\(people.count) \(people.count == 1 ? "person" : "people"): show who was there")
+                        .popover(isPresented: $showPeople, arrowEdge: .bottom) { MeetingPeopleList(people: people) }
+                }
 
                 Button {
                     onOpenChat?(meetingID)
@@ -362,7 +378,7 @@ struct MeetingDetailView: View {
                         .font(.system(size: 15))
                         .foregroundStyle(.secondary)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.icon)
                 .help("Ask questions about this meeting")
                 .accessibilityLabel("Chat about this meeting")
 
@@ -370,7 +386,15 @@ struct MeetingDetailView: View {
                 moreMenu(meeting: meeting)
             }
 
-            chips(meeting: meeting)
+            MeetingChipsRow(
+                meeting: meeting, meetingID: meetingID, folderName: folderName,
+                refinement: refinement, hasLiveBackup: hasLiveBackup, canImprove: cannotImproveReason == nil,
+                onMoved: { Task { await load() } },
+                onCompare: { showComparison = true },
+                onImprove: { pendingConfirmation = .improveTranscript }
+            ) {
+                MeetingDetailsPopover(meeting: meeting, folderURL: handle?.folderURL)
+            }
         }
         .padding(.top, Tokens.Space.xl)
     }
@@ -485,79 +509,11 @@ struct MeetingDetailView: View {
                 .contentShape(Rectangle())
         }
         .menuStyle(.button)
-        .buttonStyle(.plain)
+        .buttonStyle(.icon)
         .menuIndicator(.hidden)
         .fixedSize()
         .help("More")
         .accessibilityLabel("More actions")
-    }
-
-    /// Where it's filed, when, how long, who, and the labels — each a chip.
-    private func chips(meeting: Meeting) -> some View {
-        FlowLayout(spacing: Tokens.Space.s) {
-            MoveToFolderMenu(meetingID: meetingID, onMoved: { Task { await load() } }) {
-                Chip(text: folderName, systemImage: "folder", showsChevron: true)
-            }
-            .menuStyle(.button)
-            .buttonStyle(.plain)
-            .menuIndicator(.hidden)
-            .fixedSize()
-            .help("Move to another folder")
-
-            Chip(text: meeting.startedAt.formatted(.dateTime.day().month(.wide).year().hour().minute()), systemImage: "calendar")
-            if let duration = meeting.duration {
-                Chip(text: duration.formattedDuration, systemImage: "clock")
-            }
-            Chip(text: meeting.resolvedType == .oneOnOne ? "1:1" : "Group", systemImage: "person.2", tint: meeting.resolvedType.badgeColor)
-            if let filing = meeting.filing, filing.method == .ai {
-                FiledByAIChip(meetingID: meetingID, filing: filing)
-            }
-            if let org = meeting.org, !org.isEmpty {
-                Chip(text: org, systemImage: "building.2")
-            }
-            if let refinement {
-                let improvedChip = Chip(text: "Improved transcript", systemImage: "sparkles", tint: Color.accentColor)
-                let detail = "Transcribed again from the recording with \(refinement.model) — \(refinement.words) words, against \(refinement.liveWords) in the live transcript"
-                if hasLiveBackup {
-                    Button { showComparison = true } label: { improvedChip }
-                        .buttonStyle(.plain)
-                        .help(detail + ". Click to compare the two.")
-                } else {
-                    improvedChip.help(detail)
-                }
-            } else if meeting.endedAt != nil, meeting.hasAudio, cannotImproveReason == nil, !env.refinementService.isActive(meetingID) {
-                Button {
-                    pendingConfirmation = .improveTranscript
-                } label: {
-                    Chip(text: "Live transcript", systemImage: "sparkles")
-                }
-                .buttonStyle(.plain)
-                .help("Made while recording, so it may have missed words. Click to transcribe the recording again with a larger model.")
-            }
-            let attendees = (meeting.attendees ?? []).filter { !$0.isEmpty }
-            ForEach(attendees.prefix(3), id: \.self) { name in
-                Chip(text: name, systemImage: "person")
-            }
-            if attendees.count > 3 {
-                Chip(text: "+\(attendees.count - 3)")
-                    .help(attendees.dropFirst(3).joined(separator: ", "))
-            }
-            ForEach(meeting.labels ?? [], id: \.self) { label in
-                Chip(text: "#\(label)")
-            }
-
-            Button {
-                showInfo.toggle()
-            } label: {
-                Chip(text: "Details", systemImage: "info.circle")
-            }
-            .buttonStyle(.plain)
-            .help("How this meeting was recorded")
-            .accessibilityLabel("Recording details")
-            .popover(isPresented: $showInfo, arrowEdge: .bottom) {
-                recordingDetails(meeting: meeting)
-            }
-        }
     }
 
     /// The folder this meeting is filed in (with its icon, if it has one); meetings at the top level are in the "Inbox".
@@ -586,8 +542,7 @@ struct MeetingDetailView: View {
                         Label("Regenerate…", systemImage: "arrow.clockwise")
                     }
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
+                .buttonStyle(.capsule(.secondary))
             }
         case .transcript:
             if !isLiveRecording {
@@ -613,8 +568,7 @@ struct MeetingDetailView: View {
                     }
                     .help("Replace this transcript with text pasted from another tool")
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
+                .buttonStyle(.capsule(.secondary))
             }
         case .notes:
             if !isLiveRecording {
@@ -627,47 +581,6 @@ struct MeetingDetailView: View {
         case .template(let id):
             templateAccessory(id: id)
         }
-    }
-
-    /// "OpenAI · gpt-5-mini". Meetings made before this was recorded carry the placeholder
-    /// `ollama` / `1`, which says nothing about who wrote the summary, so it's not shown.
-    private func summaryWriterLabel(_ meeting: Meeting) -> String? {
-        guard let ref = meeting.summarizationEngine, ref.version != "1" else { return nil }
-        let name: String
-        switch ref.kind {
-        case OpenAIEngine.kind: name = "OpenAI"
-        case OllamaEngine.kind: name = "Ollama"
-        case ClaudeCodeEngine.kind: name = "Claude Code"
-        default: name = ref.kind
-        }
-        return "\(name) · \(ref.version)"
-    }
-
-    @ViewBuilder
-    private func recordingDetails(meeting: Meeting) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Recording details").font(.headline)
-            Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 6) {
-                GridRow { Text("Transcribed with").foregroundStyle(.secondary); Text(meeting.transcriptionEngine.kind) }
-                GridRow { Text("Model").foregroundStyle(.secondary); Text(meeting.modelId) }
-                if let writer = summaryWriterLabel(meeting) {
-                    GridRow { Text("Summary by").foregroundStyle(.secondary); Text(writer) }
-                }
-                if let folder = handle?.folderURL {
-                    GridRow {
-                        Text("Folder").foregroundStyle(.secondary)
-                        Text(folder.path).lineLimit(2).truncationMode(.middle)
-                    }
-                }
-            }
-            .font(.callout)
-            Button("Show in Finder") {
-                if let folder = handle?.folderURL { NSWorkspace.shared.activateFileViewerSelecting([folder]) }
-            }
-            .controlSize(.small)
-        }
-        .padding()
-        .frame(width: 340)
     }
 
     private var confirmationTitle: String {
@@ -756,42 +669,29 @@ struct MeetingDetailView: View {
         if env.summaryService.isSummaryPending(meetingID) && displaySummary.isEmpty && !isSummarizing {
             pendingSummary
         } else if displaySummary.isEmpty && !isSummarizing {
-            VStack(spacing: 16) {
+            VStack(spacing: Tokens.Space.l) {
                 Spacer()
-                Image(systemName: "text.document")
-                    .font(.system(size: 48))
-                    .foregroundStyle(.secondary)
-                    .accessibilityHidden(true)
-                Text("No summary yet")
-                    .font(.headline)
-                    .foregroundStyle(.secondary)
-                if let error = jobError {
-                    summaryErrorBanner(error)
-                }
-                Button {
-                    generateSummary(meeting: meeting)
-                } label: {
-                    Label("Generate summary", systemImage: "sparkles")
-                }
-                .buttonStyle(.borderedProminent)
-                .disabled(displaySegments.isEmpty)
-                if displaySegments.isEmpty {
-                    Text("Record or import a transcript first.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                EmptyStateView(
+                    icon: .symbol("text.document"),
+                    title: "No summary yet",
+                    message: displaySegments.isEmpty ? "Record or import a transcript first." : nil
+                ) {
+                    if let error = jobError { summaryErrorBanner(error).frame(maxWidth: 420) }
+                    Button {
+                        generateSummary(meeting: meeting)
+                    } label: {
+                        Label("Generate summary", systemImage: "sparkles")
+                    }
+                    .buttonStyle(.capsule(.primary))
+                    .disabled(displaySegments.isEmpty)
                 }
                 Spacer()
             }
             .frame(maxWidth: .infinity)
         } else if isSummarizing {
             VStack(spacing: 12) {
-                HStack(spacing: 10) {
-                    ProgressView().controlSize(.small)
-                    Text(summaryJob?.progressText ?? "Generating summary…")
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    Button("Cancel") { env.summaryService.cancel(for: meetingID) }
-                        .controlSize(.small)
+                ProgressStrip(text: summaryJob?.progressText ?? "Generating summary…") {
+                    env.summaryService.cancel(for: meetingID)
                 }
                 .readableWidth()
                 .padding(.horizontal, Tokens.Space.xl)
@@ -808,7 +708,7 @@ struct MeetingDetailView: View {
                 if let error = jobError {
                     column { summaryErrorBanner(error).padding(.top, Tokens.Space.s) }
                 }
-                SummaryView(markdown: displaySummary)
+                SummaryView(markdown: displaySummary, showsGlance: true, onToggleCheckbox: toggleSummaryCheckbox)
             }
             .onAppear {
                 // If the job completed while we were away, sync the persisted summary.
@@ -845,14 +745,7 @@ struct MeetingDetailView: View {
 
     @ViewBuilder
     private func summaryErrorBanner(_ message: String) -> some View {
-        Label {
-            Text("Couldn't generate the summary: \(message)")
-                .multilineTextAlignment(.leading)
-        } icon: {
-            Image(systemName: "exclamationmark.triangle.fill")
-        }
-        .font(.caption)
-        .foregroundStyle(.red)
+        InlineErrorBanner(message: "Couldn't generate the summary: \(message)")
     }
 
     @ViewBuilder
@@ -1250,48 +1143,5 @@ struct MeetingDetailView: View {
         } catch {
             env.presentError(error, while: "open this meeting")
         }
-    }
-}
-
-private struct ImportTranscriptSheet: View {
-    @Binding var text: String
-    let onImport: () -> Void
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        VStack(spacing: 16) {
-            HStack {
-                Text("Import transcript")
-                    .font(.headline)
-                Spacer()
-            }
-
-            Text("Paste a transcript from another tool. It replaces this meeting's transcript, so you can write a summary from it. Plain text works; it's stored as a single block rather than split by speaker.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-            TextEditor(text: $text)
-                .font(.system(.body, design: .monospaced))
-                .scrollContentBackground(.hidden)
-                .padding(8)
-                .background(.fill.quaternary, in: RoundedRectangle(cornerRadius: 8))
-                .frame(minHeight: 300)
-
-            HStack {
-                Spacer()
-                Button("Cancel") { dismiss() }
-                    .keyboardShortcut(.cancelAction)
-                Button("Import") {
-                    onImport()
-                    dismiss()
-                }
-                .buttonStyle(.borderedProminent)
-                .keyboardShortcut(.return, modifiers: .command)
-                .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            }
-        }
-        .padding()
-        .frame(minWidth: 600, minHeight: 450)
     }
 }

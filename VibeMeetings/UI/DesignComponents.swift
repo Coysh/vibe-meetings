@@ -338,3 +338,121 @@ struct AvatarStack: View {
         return palette[hash % palette.count]
     }
 }
+
+// MARK: - Icon buttons
+
+/// Borderless icon buttons (back, chat, ⋯, search) with a soft fill on hover and a dip when pressed,
+/// so they read as buttons. Use with `.buttonStyle(.icon)`.
+struct IconButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        IconButtonBody(configuration: configuration)
+    }
+}
+
+extension ButtonStyle where Self == IconButtonStyle {
+    static var icon: IconButtonStyle { IconButtonStyle() }
+}
+
+private struct IconButtonBody: View {
+    let configuration: ButtonStyleConfiguration
+    @Environment(\.isEnabled) private var isEnabled
+    @State private var hovering = false
+
+    var body: some View {
+        configuration.label
+            .padding(3)
+            .background(
+                RoundedRectangle(cornerRadius: Tokens.Radius.chip, style: .continuous)
+                    .fill(configuration.isPressed ? Tokens.hover.opacity(1.6) : (hovering ? Tokens.hover : Color.clear))
+            )
+            .opacity(isEnabled ? (configuration.isPressed ? 0.7 : 1) : 0.4)
+            .contentShape(Rectangle())
+            .onHover { hovering = $0 }
+    }
+}
+
+// MARK: - Empty, error and progress states
+
+/// "Nothing here yet": an icon, a headline, an optional line of explanation and the actions that fix it.
+struct EmptyStateView<Actions: View>: View {
+    enum Icon {
+        case symbol(String)
+        case emoji(String)
+    }
+
+    let icon: Icon
+    let title: String
+    var message: String? = nil
+    @ViewBuilder var actions: () -> Actions
+
+    var body: some View {
+        VStack(spacing: Tokens.Space.m) {
+            switch icon {
+            case .symbol(let name):
+                Image(systemName: name)
+                    .font(.system(size: 44))
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+            case .emoji(let text):
+                Text(text).font(.system(size: 44)).accessibilityHidden(true)
+            }
+            Text(title)
+                .font(Tokens.detailTitle)
+                .multilineTextAlignment(.center)
+            if let message {
+                Text(message)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            actions()
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, Tokens.Space.xl)
+    }
+}
+
+extension EmptyStateView where Actions == EmptyView {
+    init(icon: Icon, title: String, message: String? = nil) {
+        self.init(icon: icon, title: title, message: message) { EmptyView() }
+    }
+}
+
+/// A failure, in words, inline where it happened: "Couldn't generate the summary: …".
+struct InlineErrorBanner: View {
+    let message: String
+
+    var body: some View {
+        Label {
+            Text(message).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+        } icon: {
+            Image(systemName: "exclamationmark.triangle.fill")
+        }
+        .font(.callout)
+        .foregroundStyle(.red)
+        .padding(.horizontal, Tokens.Space.m)
+        .padding(.vertical, Tokens.Space.s)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.red.opacity(0.10), in: RoundedRectangle(cornerRadius: Tokens.Radius.row, style: .continuous))
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// A spinner, what's happening, and Cancel: the strip above something being written.
+struct ProgressStrip: View {
+    let text: String
+    var onCancel: (() -> Void)? = nil
+
+    var body: some View {
+        HStack(spacing: Tokens.Space.m) {
+            ProgressView().controlSize(.small)
+            Text(text).foregroundStyle(.secondary)
+            Spacer(minLength: Tokens.Space.m)
+            if let onCancel {
+                Button("Cancel", action: onCancel).buttonStyle(.capsule(.secondary))
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+}

@@ -275,7 +275,7 @@ struct MeetingChatView: View {
                 Spacer(minLength: 40)
                 Text(message.content)
                     .padding(10)
-                    .background(Color.accentColor.opacity(0.15), in: RoundedRectangle(cornerRadius: 12))
+                    .background(Color.accentColor.opacity(0.15), in: RoundedRectangle(cornerRadius: Tokens.Radius.card, style: .continuous))
                     .textSelection(.enabled)
             }
         case .assistant:

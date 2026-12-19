@@ -24,12 +24,7 @@ struct TemplateTabView: View {
     var body: some View {
         if isRunning {
             VStack(spacing: Tokens.Space.m) {
-                HStack(spacing: 10) {
-                    ProgressView().controlSize(.small)
-                    Text(progress).foregroundStyle(.secondary)
-                    Spacer()
-                    Button("Cancel", action: onCancel).controlSize(.small)
-                }
+                ProgressStrip(text: progress, onCancel: onCancel)
                 .readableWidth()
                 .padding(.horizontal, Tokens.Space.xl)
                 .padding(.top, Tokens.Space.s)
@@ -60,16 +55,13 @@ struct TemplateTabView: View {
     private var pendingState: some View {
         VStack(spacing: Tokens.Space.m) {
             Spacer()
-            Text(template?.emoji ?? "📄").font(.system(size: 44))
-            Text(template?.name ?? "This template was deleted")
-                .font(Tokens.detailTitle)
-            Label("This will be written after the summary.", systemImage: "clock")
-                .font(.callout)
-                .foregroundStyle(.secondary)
-            Button("Remove this tab", action: onRemove)
-                .buttonStyle(.plain)
-                .foregroundStyle(.secondary)
-                .font(.callout)
+            EmptyStateView(
+                icon: .emoji(template?.emoji ?? "📄"),
+                title: template?.name ?? "This template was deleted",
+                message: "This will be written after the summary."
+            ) {
+                removeButton
+            }
             Spacer()
         }
         .frame(maxWidth: .infinity)
@@ -78,36 +70,35 @@ struct TemplateTabView: View {
     private var emptyState: some View {
         VStack(spacing: Tokens.Space.m) {
             Spacer()
-            Text(template?.emoji ?? "📄").font(.system(size: 44))
-            Text(template?.name ?? "This template was deleted")
-                .font(Tokens.detailTitle)
-            if let error { errorBanner(error) }
-            if template != nil {
-                Button(action: onGenerate) {
-                    Label("Write it up", systemImage: "sparkles")
+            EmptyStateView(
+                icon: .emoji(template?.emoji ?? "📄"),
+                title: template?.name ?? "This template was deleted",
+                message: template != nil && !canGenerate ? "Record or import a transcript first." : nil
+            ) {
+                if let error { errorBanner(error).frame(maxWidth: 420) }
+                if template != nil {
+                    Button(action: onGenerate) {
+                        Label("Write it up", systemImage: "sparkles")
+                    }
+                    .buttonStyle(.capsule(.primary))
+                    .disabled(!canGenerate)
                 }
-                .buttonStyle(.capsule(.primary))
-                .disabled(!canGenerate)
-                if !canGenerate {
-                    Text("Record or import a transcript first.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
+                removeButton
             }
-            Button("Remove this tab", action: onRemove)
-                .buttonStyle(.plain)
-                .foregroundStyle(.secondary)
-                .font(.callout)
             Spacer()
         }
         .frame(maxWidth: .infinity)
     }
 
+    private var removeButton: some View {
+        Button("Remove this tab", action: onRemove)
+            .buttonStyle(.plain)
+            .foregroundStyle(.secondary)
+            .font(.callout)
+    }
+
     private func errorBanner(_ message: String) -> some View {
-        Label("Couldn't write it up: \(message)", systemImage: "exclamationmark.triangle.fill")
-            .font(.caption)
-            .foregroundStyle(.red)
-            .multilineTextAlignment(.leading)
+        InlineErrorBanner(message: "Couldn't write it up: \(message)")
     }
 }
 

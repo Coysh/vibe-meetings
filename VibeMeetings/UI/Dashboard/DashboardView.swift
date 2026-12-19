@@ -3,6 +3,7 @@ import SwiftUI
 import VMCalendar
 import VMCore
 import VMStorage
+import VMSummarization
 
 /// Home: a greeting, what's coming up on the calendar, the last few meetings and
 /// a quiet row of this week's numbers.
@@ -10,6 +11,9 @@ struct DashboardView: View {
     @Environment(AppEnvironment.self) private var env
     @State private var calendarStatus: EKAuthorizationStatus = EKEventStore.authorizationStatus(for: .event)
     @State private var stats = Stats()
+    @State private var confirmWriteSummaries = false
+    @State private var summaryRun: (done: Int, total: Int)?
+    @State private var summaryTask: Task<Void, Never>?
     /// From `RootView`, which refreshes the calendar once for every page.
     let upcoming: [CalendarEvent]
     let onSelectMeeting: (UUID) -> Void
@@ -23,14 +27,37 @@ struct DashboardView: View {
         var oneOnOnesThisWeek = 0
         var withoutSummary = 0
         var summaryIDs: Set<UUID> = []
+        /// Finished meetings with a transcript but no summary, oldest first.
+        var missingSummaryIDs: [UUID] = []
+        /// Meetings still in the Inbox, newest first, with what the summary engine suggested.
+        var inbox: [InboxEntry] = []
+        var inboxCount = 0
+        /// The last seven days, oldest first.
+        var days: [DayStat] = []
+    }
+
+    struct InboxEntry: Identifiable {
+        let item: MeetingItem
+        let analysis: StoredAnalysis?
+        var id: UUID { item.id }
+    }
+
+    struct DayStat: Identifiable {
+        let day: Date
+        var count = 0
+        var hours = 0.0
+        var id: Date { day }
     }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: Tokens.Space.xxl) {
                 headerSection
+                if !stats.inbox.isEmpty { needsFilingSection }
                 comingUpSection
                 recentMeetingsSection
+                if !stats.missingSummaryIDs.isEmpty { missingSummariesSection }
+                weekSection
                 quickStatsSection
             }
             .padding(.top, Tokens.Space.xl)
@@ -157,13 +184,176 @@ struct DashboardView: View {
                             MeetingRow(
                                 item: item,
                                 showsDate: true,
-                                flag: stats.summaryIDs.contains(item.id) ? nil : "No summary"
+                                flag: stats.summaryIDs.contains(item.id) ? nil : "No summary",
+                                showsFolder: true
                             )
                         }
                         .buttonStyle(.plain)
                     }
                 }
             }
+        }
+    }
+
+    // MARK: - Needs filing
+
+    private var confidentEntries: [InboxEntry] {
+        stats.inbox.filter {
+            guard let a = $0.analysis?.analysis, a.folder != nil else { return false }
+            return a.confidence >= FilingPolicy.confidentThreshold
+        }
+    }
+
+    private var needsFilingSection: some View {
+        VStack(alignment: .leading, spacing: Tokens.Space.s) {
+            HStack {
+                SectionHeader(title: stats.inboxCount == 1 ? "Needs filing" : "Needs filing (\(stats.inboxCount))")
+                if confidentEntries.count > 1 {
+                    Button("File \(confidentEntries.count) confident matches") {
+                        let ids = confidentEntries.map(\.id)
+                        Task {
+                            for id in ids { await env.analysisService.fileSuggested(meetingID: id) }
+                            await recomputeStats()
+                        }
+                    }
+                    .buttonStyle(.capsule(.secondary))
+                }
+            }
+            VStack(spacing: 2) {
+                ForEach(stats.inbox) { entry in
+                    HStack(alignment: .center, spacing: Tokens.Space.m) {
+                        Button { onSelectMeeting(entry.id) } label: {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(entry.item.meeting.title).font(Tokens.rowTitle).lineLimit(1)
+                                Text(suggestionLine(entry))
+                                    .font(Tokens.caption)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(2)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        if let folder = entry.analysis?.analysis.folder {
+                            Button("File in \((folder as NSString).lastPathComponent)") {
+                                Task {
+                                    await env.analysisService.fileSuggested(meetingID: entry.id)
+                                    await recomputeStats()
+                                }
+                            }
+                            .buttonStyle(.capsule(.secondary))
+                            .help("File in \(folder)")
+                        }
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .hoverHighlight()
+                }
+            }
+        }
+    }
+
+    private func suggestionLine(_ entry: InboxEntry) -> String {
+        guard let stored = entry.analysis else { return "Not looked at yet — it's suggested once the summary is written" }
+        let a = stored.analysis
+        if let folder = a.folder { return "\(folder) — \(a.reason)" }
+        if let new = a.newFolder { return "Maybe a new folder, \(new) — \(a.reason)" }
+        return a.reason.isEmpty ? "No folder fits yet" : a.reason
+    }
+
+    // MARK: - Missing summaries
+
+    private var engineDescription: String {
+        let model = env.summarizationModelId
+        switch env.activeSummarizationKind {
+        case OpenAIEngine.kind: return "OpenAI (\(model))"
+        case ClaudeCodeEngine.kind: return "Claude (\(model))"
+        default: return "Ollama (\(model))"
+        }
+    }
+
+    private var missingSummariesSection: some View {
+        let count = stats.missingSummaryIDs.count
+        return HStack(spacing: Tokens.Space.m) {
+            Image(systemName: "text.document")
+                .font(.title3)
+                .foregroundStyle(.orange)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                if let run = summaryRun {
+                    Text("Writing summary \(min(run.done + 1, run.total)) of \(run.total)").font(Tokens.rowTitle)
+                    ProgressView(value: Double(run.done), total: Double(max(run.total, 1)))
+                } else {
+                    Text("\(count) meeting\(count == 1 ? " has" : "s have") no summary").font(Tokens.rowTitle)
+                    Text("They can all be written up now, one after another.")
+                        .font(Tokens.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            Spacer(minLength: Tokens.Space.m)
+            if summaryRun != nil {
+                Button("Stop") { summaryTask?.cancel() }.buttonStyle(.capsule(.secondary))
+            } else {
+                Button("Write them…") { confirmWriteSummaries = true }.buttonStyle(.capsule(.secondary))
+            }
+        }
+        .card()
+        .confirmationDialog(
+            "Write \(count) summar\(count == 1 ? "y" : "ies")?",
+            isPresented: $confirmWriteSummaries,
+            titleVisibility: .visible
+        ) {
+            Button("Write \(count) summar\(count == 1 ? "y" : "ies")") { writeMissingSummaries() }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Each meeting's transcript is sent to \(engineDescription), one at a time. This can take a while and, with OpenAI or Claude, costs a little each.")
+        }
+    }
+
+    private func writeMissingSummaries() {
+        let ids = stats.missingSummaryIDs
+        summaryRun = (0, ids.count)
+        summaryTask = Task {
+            for (index, id) in ids.enumerated() {
+                if Task.isCancelled { break }
+                summaryRun = (index, ids.count)
+                await env.writeUps(for: id, includeDefaults: false)
+            }
+            summaryRun = nil
+            summaryTask = nil
+            await recomputeStats()
+        }
+    }
+
+    // MARK: - The week
+
+    private var weekSection: some View {
+        let maxHours = max(stats.days.map(\.hours).max() ?? 0, 0.5)
+        return VStack(alignment: .leading, spacing: Tokens.Space.s) {
+            SectionHeader(title: "Last 7 days")
+            HStack(alignment: .bottom, spacing: Tokens.Space.m) {
+                ForEach(stats.days) { day in
+                    let isToday = Calendar.current.isDateInToday(day.day)
+                    VStack(spacing: 4) {
+                        Text(day.count > 0 ? "\(day.count)" : " ")
+                            .font(Tokens.caption)
+                            .foregroundStyle(.secondary)
+                            .frame(height: 14)
+                        RoundedRectangle(cornerRadius: 4, style: .continuous)
+                            .fill(day.count > 0 ? Color.accentColor.opacity(isToday ? 1 : 0.7) : Tokens.stroke)
+                            .frame(height: max(4, CGFloat(day.hours / maxHours) * 56))
+                        Text(day.day.formatted(.dateTime.weekday(.abbreviated)))
+                            .font(.caption2)
+                            .foregroundStyle(isToday ? Color.accentColor : .secondary)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("\(day.day.formatted(.dateTime.weekday(.wide))): \(day.count) meeting\(day.count == 1 ? "" : "s"), \(String(format: "%.1f", day.hours)) hours")
+                    .help("\(day.count) meeting\(day.count == 1 ? "" : "s"), \(String(format: "%.1f", day.hours)) h")
+                }
+            }
+            .frame(height: 96, alignment: .bottom)
+            .card()
         }
     }
 
@@ -211,6 +401,7 @@ struct DashboardView: View {
         guard let root = env.folderTree else { stats = Stats(); return }
         let nodes = root.allMeetingNodes
         let rootName = root.name
+        let rootURL = env.rootURL
         // Disk checks off the main actor.
         let result: Stats = await Task.detached(priority: .userInitiated) {
             let startOfWeek = Calendar.current.dateInterval(of: .weekOfYear, for: .now)?.start ?? .now
@@ -232,6 +423,35 @@ struct DashboardView: View {
             s.hoursThisWeek = week.compactMap(\.duration).reduce(0, +) / 3600
             s.oneOnOnesThisWeek = week.filter { $0.resolvedType == .oneOnOne }.count
             s.withoutSummary = sorted.count - s.summaryIDs.count
+
+            // Finished meetings with something to write up but no summary.
+            for (meeting, url) in sorted.reversed() where meeting.endedAt != nil && !s.summaryIDs.contains(meeting.id) {
+                let segments = url.appendingPathComponent(MeetingFolder.segmentsFilename).path
+                let size = (try? fm.attributesOfItem(atPath: segments)[.size] as? Int) ?? 0
+                if size > 40 { s.missingSummaryIDs.append(meeting.id) }
+            }
+
+            // The Inbox, with what the engine has said about each.
+            let inboxMeetings = sorted.filter { $0.1.deletingLastPathComponent().standardizedFileURL == rootURL.standardizedFileURL }
+            s.inboxCount = inboxMeetings.count
+            s.inbox = inboxMeetings.prefix(4).map { meeting, url in
+                var stored = StoredAnalysis.load(from: url)
+                if let acted = meeting.filing, let a = stored, acted.at >= a.date { stored = nil }
+                return InboxEntry(item: MeetingItem(meeting: meeting, folderURL: url, folderName: "Inbox"), analysis: stored)
+            }
+
+            // Seven days, ending today.
+            let cal = Calendar.current
+            let today = cal.startOfDay(for: .now)
+            s.days = (0..<7).reversed().compactMap { back in
+                guard let day = cal.date(byAdding: .day, value: -back, to: today) else { return nil }
+                var d = DayStat(day: day)
+                for m in sorted.map(\.0) where cal.isDate(m.startedAt, inSameDayAs: day) {
+                    d.count += 1
+                    d.hours += (m.duration ?? 0) / 3600
+                }
+                return d
+            }
             return s
         }.value
         stats = result

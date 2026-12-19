@@ -449,7 +449,7 @@ struct TranscriptView: View {
                     }
                 } label: {
                     Image(systemName: selectedSegmentIDs.contains(seg.id) ? "checkmark.circle.fill" : "circle")
-                        .foregroundStyle(selectedSegmentIDs.contains(seg.id) ? .blue : .secondary)
+                        .foregroundStyle(selectedSegmentIDs.contains(seg.id) ? Color.accentColor : .secondary)
                 }
                 .buttonStyle(.borderless)
                 .help("Select this segment")

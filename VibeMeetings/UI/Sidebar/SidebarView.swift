@@ -52,7 +52,7 @@ struct SidebarView: View {
                     } label: {
                         Label("Show all", systemImage: "arrow.right").foregroundStyle(.secondary)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.icon)
                     .selectionDisabled()
                 } header: {
                     Text("Recent")
@@ -67,7 +67,7 @@ struct SidebarView: View {
                     Label("New folder", systemImage: "plus")
                         .foregroundStyle(.secondary)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.icon)
                 .selectionDisabled()
                 .help("New folder (⇧⌘N)")
             } header: {
@@ -155,7 +155,7 @@ struct SidebarView: View {
             }
             .fontWeight(isOpen ? .semibold : .regular)
             .padding(.vertical, 1)
-            .background(isOpen ? Color.primary.opacity(0.08) : Color.clear, in: RoundedRectangle(cornerRadius: 5))
+            .background(isOpen ? Color.primary.opacity(0.08) : Color.clear, in: RoundedRectangle(cornerRadius: Tokens.Radius.chip, style: .continuous))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

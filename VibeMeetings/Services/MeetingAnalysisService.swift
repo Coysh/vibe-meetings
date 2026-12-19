@@ -349,6 +349,21 @@ final class MeetingAnalysisService {
         revision += 1
     }
 
+    /// "File" on Home: acts on the saved suggestion as it stands (folder and labels; the title only if
+    /// the current one is a placeholder). Returns false if there was nothing left to apply.
+    @discardableResult
+    func fileSuggested(meetingID: UUID) async -> Bool {
+        guard let handle = try? await env.meetingStore.openMeeting(id: meetingID),
+              let suggestion = pendingSuggestion(for: handle) else { return false }
+        await accept(
+            suggestion, meetingID: meetingID,
+            moveFolder: suggestion.folderPath != nil || suggestion.newFolderPath != nil,
+            setTitle: TitleCheck.isGeneric(handle.meeting.title),
+            addLabels: true
+        )
+        return true
+    }
+
     /// "Not now": the suggestion goes away and automatic filing leaves this meeting alone.
     func dismiss(meetingID: UUID) async {
         let store = env.meetingStore
