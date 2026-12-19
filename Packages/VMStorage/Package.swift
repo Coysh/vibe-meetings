@@ -12,6 +12,8 @@ let package = Package(
     ],
     targets: [
         .target(name: "VMStorage", dependencies: ["VMCore"]),
+        // Developer tool (not linked into the app): replays filing over a library to measure how well it works.
+        .executableTarget(name: "vm-filing-eval", dependencies: ["VMStorage", "VMCore"]),
         .testTarget(name: "VMStorageTests", dependencies: ["VMStorage", "VMCore"]),
     ],
     swiftLanguageModes: [.v6]

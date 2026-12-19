@@ -48,6 +48,8 @@ final class AppEnvironment {
     @ObservationIgnored let presenter = MainWindowPresenter()
     @ObservationIgnored let eventReminders: EventReminderScheduler
     @ObservationIgnored private(set) lazy var recordingService = RecordingSessionService(env: self)
+    /// Asks the summary engine where a finished meeting belongs, and files it when it's sure.
+    @ObservationIgnored private(set) lazy var analysisService = MeetingAnalysisService(env: self)
     /// Remote MCP access for claude.ai (Settings → Claude). Observable itself.
     @ObservationIgnored private(set) lazy var remoteMCP = RemoteMCPService(rootURL: rootURL)
     @ObservationIgnored private var overlay: RecordingOverlayController?
@@ -315,6 +317,13 @@ final class AppEnvironment {
         didSet { UserDefaults.standard.set(echoCancellationEnabled, forKey: Self.echoCancellationKey) }
     }
 
+    /// What the app may do by itself once a meeting is written up: nothing, suggest a folder,
+    /// title and labels, or file a meeting it is confident about.
+    var autoFilingMode: AutoFilingMode {
+        didSet { UserDefaults.standard.set(autoFilingMode.rawValue, forKey: Self.autoFilingKey) }
+    }
+    private static let autoFilingKey = "VibeMeetings.AutoFilingMode"
+
     /// After a recording, split "Others" into individual speakers (Speaker 1,
     /// Speaker 2 …) by analysing the saved call audio on this Mac.
     var speakerDetectionEnabled: Bool {
@@ -417,6 +426,7 @@ final class AppEnvironment {
             self.hasCompletedOnboarding = existingInstall
             defaults.set(existingInstall, forKey: Self.onboardingKey)
         }
+        self.autoFilingMode = defaults.string(forKey: Self.autoFilingKey).flatMap(AutoFilingMode.init(rawValue:)) ?? .confident
         self.speakerDetectionEnabled = defaults.object(forKey: Self.speakerDetectionKey) as? Bool ?? true
         self.echoCancellationEnabled = defaults.object(forKey: Self.echoCancellationKey) as? Bool ?? true
         self.saveEchoCancelledMic = defaults.object(forKey: Self.saveEchoCancelledMicKey) as? Bool ?? false

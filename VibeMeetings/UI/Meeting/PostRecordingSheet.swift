@@ -28,7 +28,7 @@ struct PostRecordingSheet: View {
     @State private var folderChoice: FolderChoice = .automatic
     @State private var newFolderPath = ""
     @State private var availableFolders: [FolderNode] = []
-    @State private var suggestedFolderURL: URL?
+    @State private var candidates: [FolderCandidate] = []
 
     private var filer: MeetingFiler { MeetingFiler(env: env) }
 
@@ -130,7 +130,7 @@ struct PostRecordingSheet: View {
                             newFolderPath: $newFolderPath,
                             folders: availableFolders,
                             rootURL: env.rootURL,
-                            suggestedURL: suggestedFolderURL
+                            candidates: candidates
                         )
                         Text("The meeting's folder is also renamed to match its title.")
                             .font(.caption2)
@@ -164,9 +164,17 @@ struct PostRecordingSheet: View {
         let tree = await env.meetingStore.currentTree()
         availableFolders = tree.allFolders
 
-        // Pre-select the suggestion; with none, default to automatic filing.
-        suggestedFolderURL = await filer.suggestFolder(for: m, in: availableFolders)
-        folderChoice = suggestedFolderURL.map { .folder($0) } ?? .automatic
+        // Pre-select a clear match; otherwise leave it to automatic filing, which keeps the
+        // meeting in the Inbox until its summary can say where it belongs.
+        candidates = await filer.candidates(for: m)
+        let inInbox = meetingFolderURL.deletingLastPathComponent().standardizedFileURL == env.rootURL.standardizedFileURL
+        if !inInbox {
+            folderChoice = .keep   // already in a folder (its series' or person's): saving details shouldn't move it
+        } else if let top = candidates.first, top.strength == .strong {
+            folderChoice = .folder(top.url)
+        } else {
+            folderChoice = .automatic
+        }
     }
 
     // MARK: - Save
@@ -184,6 +192,10 @@ struct PostRecordingSheet: View {
         m.attendees = attendees.isEmpty ? nil : attendees
         let labels = labelsText.commaSeparatedItems
         m.labels = labels.isEmpty ? nil : labels
+        // Choosing a folder (or to keep it where it is) is the user filing it: automatic filing stays out.
+        if folderChoice != .automatic || !newFolderPath.trimmingCharacters(in: .whitespaces).isEmpty {
+            m.filing = FilingRecord(method: .user)
+        }
 
         // Speaker detection may have added speakers since this sheet loaded;
         // keep them rather than writing back the stale list.

@@ -77,6 +77,7 @@ struct RootView: View {
     /// The split view with its state wiring (routing requests, tree changes, the calendar loop).
     private var observed: some View {
         routed
+            .overlay(alignment: .bottom) { FilingToastHost() }
             .environment(library)
             .libraryActionSheets(library)
             .onAppear {

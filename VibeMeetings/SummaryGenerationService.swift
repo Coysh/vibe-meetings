@@ -338,6 +338,10 @@ extension AppEnvironment {
             silent: true
         ).value
 
+        // Now there's a summary to go on: where does this meeting belong, and what should it be called?
+        // It runs alongside the templates below, on its own queue.
+        analysisService.requestAfterSummary(meetingID)
+
         for queued in templates {
             let key = SummaryGenerationService.TemplateKey(meetingID: meetingID, templateID: queued.id)
             // Skip one whose tab was closed while it waited, or whose template has been deleted.
