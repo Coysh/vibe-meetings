@@ -320,10 +320,8 @@ struct MeetingChatView: View {
                         }
                     }
                 } else {
-                    // Inline markdown (bold, italics, code, links), with the model's text
-                    // treated as text — not as a localisation key.
-                    Text(Self.markdown(message.content))
-                        .textSelection(.enabled)
+                    // Headings, lists, tables and code as well as bold and links, rather than raw `##` and `-`.
+                    MarkdownView(markdown: message.content)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -404,16 +402,8 @@ struct MeetingChatView: View {
             folderTree: env.folderTree,
             liveRecording: liveRecording,
             // Claude Code reads the meeting files itself (read-only) unless the user turned that off.
-            libraryRoot: env.claudeSearchesLibrary ? env.rootURL : nil
+            libraryRoot: env.claudeSearchesLibrary ? env.rootURL : nil,
+            search: env.searchService
         )
-    }
-
-    // MARK: - Helpers
-
-    private static func markdown(_ text: String) -> AttributedString {
-        (try? AttributedString(
-            markdown: text,
-            options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-        )) ?? AttributedString(text)
     }
 }

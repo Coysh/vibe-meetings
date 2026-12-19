@@ -73,6 +73,12 @@ final class SearchService {
     }
 
     /// Show the meetings in `folderPath` (relative to the root, "Clients/Acme"), keeping the words.
+    /// A one-off query for something other than the Search page (the chat's retrieval). Leaves the page's
+    /// query and results alone. Nil if the index couldn't be read.
+    func run(_ query: SearchQuery) async -> SearchResults? {
+        try? await index.search(query)
+    }
+
     func scope(toFolder folderPath: String?) {
         query.filters = SearchFilters()
         query.filters.folderPath = folderPath

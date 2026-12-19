@@ -162,7 +162,7 @@ public actor SearchIndex {
 
         // Each word must appear somewhere in the meeting, not necessarily on the same
         // transcript line: narrow to the meetings that have them all.
-        if terms.positives.count > 1 || !terms.negatives.isEmpty {
+        if (terms.positives.count > 1 && !query.matchAny) || !terms.negatives.isEmpty {
             let perTerm = try db.prepare("""
                 SELECT DISTINCT d.meeting_id FROM docs_fts
                 JOIN docs d ON d.rowid = docs_fts.rowid JOIN meetings m ON m.id = d.meeting_id
@@ -171,8 +171,12 @@ public actor SearchIndex {
             var candidates: Set<String>?
             for term in terms.positives {
                 let ids = Set(try perTerm.rows([.text(term)] + params) { $0.text(0) }.compactMap { $0 })
-                candidates = candidates.map { $0.intersection(ids) } ?? ids
-                if candidates?.isEmpty == true { return .empty }
+                if query.matchAny {
+                    candidates = (candidates ?? []).union(ids)   // any word will do
+                } else {
+                    candidates = candidates.map { $0.intersection(ids) } ?? ids
+                    if candidates?.isEmpty == true { return .empty }
+                }
             }
             let anywhere = try db.prepare("SELECT DISTINCT d.meeting_id FROM docs_fts JOIN docs d ON d.rowid = docs_fts.rowid WHERE docs_fts MATCH ?")
             for term in terms.negatives {
