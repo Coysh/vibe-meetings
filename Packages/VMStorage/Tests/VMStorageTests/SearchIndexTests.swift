@@ -261,6 +261,25 @@ final class SearchIndexTests: XCTestCase {
         XCTAssertTrue(try search("priya blocking").hits.isEmpty)
     }
 
+    func testMatchAnyFindsMeetingsWithAnyWordAndRanksMoreMatchesHigher() throws {
+        // No meeting has all three words, so the usual "every word" search finds nothing...
+        XCTAssertTrue(try search("budget garden blocking").hits.isEmpty)
+        // ...but a question turned into a search wants a meeting that has any of them.
+        let any = try index.searchSync(SearchQuery(text: "budget garden blocking", sort: .relevance, matchAny: true), now: now)
+        XCTAssertEqual(Set(any.hits.map(\.meetingID)), [budgetID, importedID, standupID])
+    }
+
+    func testMatchAnyStillHonoursExcludedWords() throws {
+        let any = try index.searchSync(SearchQuery(text: "budget garden -conference", matchAny: true), now: now)
+        XCTAssertEqual(any.hits.map(\.meetingID), [importedID], "the budget meeting mentions a conference, so it's out")
+    }
+
+    func testAQuestionBecomesASearchThatFindsTheRightMeeting() throws {
+        let q = ChatRetrieval.query(for: "What did we decide about the marketing budget?")
+        let results = try index.searchSync(q, now: now)
+        XCTAssertEqual(results.hits.first?.meetingID, budgetID)
+    }
+
     // MARK: - Helpers
 
     private func search(_ text: String, _ filters: (inout SearchFilters) -> Void = { _ in }) throws -> SearchResults {

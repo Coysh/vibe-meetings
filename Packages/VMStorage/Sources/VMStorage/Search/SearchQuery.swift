@@ -84,11 +84,16 @@ public struct SearchQuery: Sendable, Hashable {
     public var text: String
     public var filters: SearchFilters
     public var sort: Sort
+    /// Any one of the words is enough, and meetings matching more of them rank higher. The default
+    /// (false) wants every word somewhere in the meeting, which is right when someone types a search
+    /// and wrong when a question is turned into one.
+    public var matchAny: Bool
 
-    public init(text: String = "", filters: SearchFilters = SearchFilters(), sort: Sort = .relevance) {
+    public init(text: String = "", filters: SearchFilters = SearchFilters(), sort: Sort = .relevance, matchAny: Bool = false) {
         self.text = text
         self.filters = filters
         self.sort = sort
+        self.matchAny = matchAny
     }
 
     /// The text has words to match (not just filters, or "-excluded" words alone).
