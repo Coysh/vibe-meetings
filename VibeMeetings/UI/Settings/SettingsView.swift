@@ -15,6 +15,7 @@ struct SettingsView: View {
             GeneralSettingsView().tabItem { Label("General", systemImage: "gear") }
             RecordingSettingsView().tabItem { Label("Recording", systemImage: "waveform") }
             EngineSettingsView().tabItem { Label("Engines", systemImage: "cpu") }
+            OrganisingSettingsView().tabItem { Label("Organising", systemImage: "folder.badge.gearshape") }
             CalendarSettingsView().tabItem { Label("Calendar", systemImage: "calendar") }
             NotificationSettingsView().tabItem { Label("Notifications", systemImage: "bell") }
             PromptSettingsView().tabItem { Label("Prompts", systemImage: "text.quote") }

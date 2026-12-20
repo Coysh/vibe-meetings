@@ -29,7 +29,7 @@ struct MeetingTriageView: View {
     @State private var titleText = ""
     @State private var folderChoice: FolderChoice = .automatic
     @State private var newFolderPath = ""
-    @State private var suggestedFolderURL: URL?
+    @State private var candidates: [FolderCandidate] = []
 
     // Known values for one-tap suggestions
     @State private var knownAttendees: [String] = []
@@ -165,7 +165,7 @@ struct MeetingTriageView: View {
                         newFolderPath: $newFolderPath,
                         folders: availableFolders,
                         rootURL: env.rootURL,
-                        suggestedURL: suggestedFolderURL
+                        candidates: candidates
                     )
                 }
             }
@@ -259,8 +259,22 @@ struct MeetingTriageView: View {
         attendeesText = (meeting.attendees ?? []).joined(separator: ", ")
         labelsText = (meeting.labels ?? []).joined(separator: ", ")
         newFolderPath = ""
-        suggestedFolderURL = await filer.suggestFolder(for: meeting, in: availableFolders)
-        folderChoice = suggestedFolderURL.map { .folder($0) } ?? .automatic
+        candidates = await filer.candidates(for: meeting)
+        let folder = queue.first(where: { $0.meeting.id == meeting.id })?.folderURL
+        let inInbox = folder.map { $0.deletingLastPathComponent().standardizedFileURL == env.rootURL.standardizedFileURL } ?? true
+        // A meeting already in a folder stays there unless told otherwise; one in the Inbox gets the best match.
+        folderChoice = inInbox ? .automatic : .keep
+        if inInbox, let top = candidates.first, top.strength == .strong {
+            folderChoice = .folder(top.url)
+        }
+        // What the summary engine already worked out, if it has.
+        if inInbox, let folder,
+           let stored = StoredAnalysis.load(from: folder), meeting.filing == nil,
+           let path = stored.analysis.folder,
+           let node = availableFolders.first(where: { $0.displayPath(relativeTo: env.rootURL) == path }) {
+            folderChoice = .folder(node.url)
+            if labelsText.isEmpty { labelsText = stored.analysis.labels.joined(separator: ", ") }
+        }
     }
 
     // MARK: - Navigation
@@ -311,6 +325,9 @@ struct MeetingTriageView: View {
         meeting.attendees = attendees.isEmpty ? nil : attendees
         let labels = labelsText.commaSeparatedItems
         meeting.labels = labels.isEmpty ? nil : labels
+        if folderChoice != .automatic || !newFolderPath.trimmingCharacters(in: .whitespaces).isEmpty {
+            meeting.filing = FilingRecord(method: .user)
+        }
 
         // Don't write back a stale speaker list (speaker detection may have run since).
         if let fresh = try? await env.meetingStore.openMeeting(id: meeting.id).meeting {

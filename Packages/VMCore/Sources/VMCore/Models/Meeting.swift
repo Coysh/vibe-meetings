@@ -20,6 +20,46 @@ public struct EngineRef: Codable, Hashable, Sendable {
     }
 }
 
+/// How a meeting came to be where it is, so an automatic change can be explained and undone.
+public struct FilingRecord: Codable, Hashable, Sendable {
+    public enum Method: String, Codable, Sendable {
+        /// Filed (or left alone, or a suggestion dismissed) by the user: automatic filing keeps its hands off.
+        case user
+        /// Filed by the AI pass.
+        case ai
+    }
+
+    public var method: Method
+    public var at: Date
+    /// Why, in a sentence ("Priya Shah is in 8 of 9 meetings filed here").
+    public var reason: String?
+    public var confidence: Double?
+    /// What an automatic change replaced, for Undo. Each is set only if that thing was changed:
+    /// the folder it was in (relative to the library root; "" is the Inbox), its old title, and
+    /// its old labels ([] if it had none).
+    public var previousFolder: String?
+    public var previousTitle: String?
+    public var previousLabels: [String]?
+
+    public init(
+        method: Method,
+        at: Date = Date(),
+        reason: String? = nil,
+        confidence: Double? = nil,
+        previousFolder: String? = nil,
+        previousTitle: String? = nil,
+        previousLabels: [String]? = nil
+    ) {
+        self.method = method
+        self.at = at
+        self.reason = reason
+        self.confidence = confidence
+        self.previousFolder = previousFolder
+        self.previousTitle = previousTitle
+        self.previousLabels = previousLabels
+    }
+}
+
 public enum MeetingType: String, Codable, Sendable, CaseIterable {
     case oneOnOne = "1-1"
     case group = "meeting"
@@ -64,6 +104,9 @@ public struct Meeting: Codable, Identifiable, Hashable, Sendable {
     public var attendees: [String]?
     public var org: String?
 
+    // Added 2026-12: how the meeting was last filed. Optional, so older files decode unchanged.
+    public var filing: FilingRecord?
+
     public static let currentSchemaVersion = 3
 
     public init(
@@ -89,7 +132,8 @@ public struct Meeting: Codable, Identifiable, Hashable, Sendable {
         meetingType: MeetingType? = nil,
         labels: [String]? = nil,
         attendees: [String]? = nil,
-        org: String? = nil
+        org: String? = nil,
+        filing: FilingRecord? = nil
     ) {
         self.id = id
         self.title = title
@@ -114,6 +158,7 @@ public struct Meeting: Codable, Identifiable, Hashable, Sendable {
         self.labels = labels
         self.attendees = attendees
         self.org = org
+        self.filing = filing
     }
 
     public var duration: TimeInterval? {

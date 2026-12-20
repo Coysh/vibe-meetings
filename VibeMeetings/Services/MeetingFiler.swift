@@ -35,34 +35,13 @@ struct MeetingFiler {
 
     // MARK: Suggestions
 
-    /// Best existing folder for this meeting: its calendar series, the person
-    /// (1:1s), the organisation, then title keywords. `nil` if nothing fits.
-    func suggestFolder(for meeting: Meeting, in folders: [FolderNode]) async -> URL? {
-        if let sid = meeting.calendarSeriesID,
-           let seriesFolder = await env.meetingStore.folderForSeries(sid) {
-            return seriesFolder.url
-        }
-
-        if meeting.resolvedType == .oneOnOne,
-           let person = meeting.person ?? meeting.attendees?.first(where: { $0.lowercased() != "you" }) {
-            if let personFolder = await env.meetingStore.folderForPerson(person) {
-                return personFolder.url
-            }
-            if let match = folder(named: person, in: folders) { return match.url }
-        }
-
-        if let org = meeting.org, !org.isEmpty, let match = folder(named: org, in: folders) {
-            return match.url
-        }
-
-        let titleWords = meeting.title
-            .components(separatedBy: CharacterSet.alphanumerics.inverted)
-            .filter { $0.count > 3 }
-        for folder in folders {
-            let lower = folder.name.lowercased()
-            if titleWords.contains(where: { lower.contains($0.lowercased()) }) { return folder.url }
-        }
-        return nil
+    /// Folders this meeting probably belongs in, best first, each with the reason. Judged by what is
+    /// already filed where (recurring series, who's in the meeting, distinctive words), never by a
+    /// title word happening to appear in a folder's name.
+    func candidates(for meeting: Meeting, limit: Int = 5) async -> [FolderCandidate] {
+        let tree = await env.meetingStore.currentTree()
+        let profiles = FolderProfiler.profiles(from: tree, excluding: meeting.id)
+        return FolderScorer.rank(meeting, in: profiles, limit: limit)
     }
 
     // MARK: Resolving a choice
@@ -119,11 +98,15 @@ struct MeetingFiler {
 
     // MARK: Automatic filing
 
-    /// 1:1 → `<one-to-ones category>/<person>`; group → the matching organisation
-    /// folder. Creates what's missing. `nil` when the meeting has neither.
+    /// The folder the evidence clearly points to; failing that, a 1:1 goes in its person's folder
+    /// (created under the one-to-ones category if it's new). `nil` leaves the meeting where it is,
+    /// for the summary-time analysis (or the user) to place.
     private func autoFolder(for meeting: Meeting, folders: [FolderNode]) async throws -> URL? {
-        guard let root = env.folderTree else { return nil }
+        if let top = await candidates(for: meeting, limit: 1).first, top.strength == .strong {
+            return top.url
+        }
 
+        guard let root = env.folderTree else { return nil }
         if meeting.resolvedType == .oneOnOne,
            let person = meeting.person ?? meeting.attendees?.first(where: { $0.lowercased() != "you" }),
            !person.isEmpty {
@@ -137,29 +120,14 @@ struct MeetingFiler {
             }
             return try await env.meetingStore.createFolder(at: parent, name: person).url
         }
-
-        if let org = meeting.org?.trimmingCharacters(in: .whitespacesAndNewlines), !org.isEmpty {
-            let lower = org.lowercased()
-            // e.g. "20-EA-Meetings" for org "EA".
-            if let category = folders.first(where: { !$0.isMeeting && $0.name.lowercased().contains(lower) }) {
-                return category.url
-            }
-            return try await env.meetingStore.createFolder(at: root, name: org).url
-        }
         return nil
     }
 
     // MARK: Helpers
 
-    private func folder(named name: String, in folders: [FolderNode]) -> FolderNode? {
-        let lower = name.lowercased()
-        return folders.first(where: { $0.name.lowercased() == lower })
-            ?? folders.first(where: { $0.name.lowercased().contains(lower) || lower.contains($0.name.lowercased()) })
-    }
-
     /// A folder that holds 1:1s ("10-One-to-Ones", "People", "1-1s").
     private func oneToOneCategory(in folders: [FolderNode]) -> FolderNode? {
-        let patterns = ["one-to-one", "1-1", "1:1", "people", "one to one"]
+        let patterns = ["one-to-one", "1-1", "1:1", "one to one"]
         return folders.first { f in
             let lower = f.name.lowercased()
             return patterns.contains(where: { lower.contains($0) })

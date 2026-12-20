@@ -25,6 +25,8 @@ struct MeetingDetailView: View {
     @State private var importTranscriptText = ""
     @State private var isSearchingTranscript = false
     @State private var showInfo = false
+    /// What the summary engine proposed for this meeting, while the user hasn't decided.
+    @State private var filingSuggestion: FilingSuggestion?
     @State private var pendingConfirmation: Confirmation?
     @State private var audioSource: AudioSource = .full
     /// Last notes text known to be on disk, to show "Saved" and avoid redundant writes.
@@ -144,6 +146,12 @@ struct MeetingDetailView: View {
         VStack(spacing: 0) {
             if let handle {
                 column { header(meeting: handle.meeting) }
+                if let suggestion = filingSuggestion {
+                    column {
+                        FilingSuggestionBar(meetingID: meetingID, suggestion: suggestion)
+                            .padding(.top, Tokens.Space.m)
+                    }
+                }
                 column {
                     UnderlineTabBar(tabs: tabs, selection: $selectedTab, title: tabTitle) {
                         addTemplateButton
@@ -228,6 +236,7 @@ struct MeetingDetailView: View {
             if status == .completed { Task { await load() } }
         }
         .onChange(of: env.refinementService.isImproved(meetingID)) { Task { await load() } }
+        .onChange(of: env.analysisService.revision) { Task { await load() } }
         .onChange(of: env.diarizationService.job(for: meetingID)?.status) { _, status in
             if case .completed = status { Task { await load() } }
         }
@@ -444,6 +453,9 @@ struct MeetingDetailView: View {
         Menu {
             Button("Edit details…", systemImage: "pencil") { editableMeeting = meeting }
             Button("Chat about this meeting", systemImage: "bubble.left.and.text.bubble.right") { onOpenChat?(meetingID) }
+            Button("Suggest folder, title & labels", systemImage: "sparkles") { env.analysisService.requestSuggestion(meetingID) }
+                .disabled(env.analysisService.isWorking(on: meetingID))
+                .help("Ask the summary engine where this belongs and what to call it")
             // Resume is rare and replaces the audio file, so it is a confirmed action.
             if meeting.endedAt != nil && env.activeRecordingController == nil {
                 Button("Resume recording…", systemImage: "record.circle") { pendingConfirmation = .resumeRecording }
@@ -497,6 +509,9 @@ struct MeetingDetailView: View {
                 Chip(text: duration.formattedDuration, systemImage: "clock")
             }
             Chip(text: meeting.resolvedType == .oneOnOne ? "1:1" : "Group", systemImage: "person.2", tint: meeting.resolvedType.badgeColor)
+            if let filing = meeting.filing, filing.method == .ai {
+                FiledByAIChip(meetingID: meetingID, filing: filing)
+            }
             if let org = meeting.org, !org.isEmpty {
                 Chip(text: org, systemImage: "building.2")
             }
@@ -1222,6 +1237,7 @@ struct MeetingDetailView: View {
             self.savedNotes = loadedNotes
             self.refinement = RefinementRecord.read(in: h.folderURL)
             self.hasLiveBackup = RefinementRecord.hasLiveBackup(in: h.folderURL)
+            self.filingSuggestion = env.analysisService.pendingSuggestion(for: h)
             loadTemplateOutputs()
 
             // Default to Summary when opening a past meeting; while a meeting is
