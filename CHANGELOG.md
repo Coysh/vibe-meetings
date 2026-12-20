@@ -6,6 +6,8 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 versioned with [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+
+## [1.12.0] - 2026-12-20
 ### Added
 - **Meetings file themselves.** Once a summary is written, the summary engine reads it, looks at what's already filed in each of your folders, and proposes a folder, a title (only for a placeholder like "Teams call 14:05") and labels, with a one-line reason. In the new Settings → Organising you choose Off, Suggest only, or File when confident (the default). When it's confident, a meeting in the Inbox is filed at once, with a message and an Undo; the meeting is marked "Filed by AI" with the reason, and Undo puts back its folder, title and labels. Anything less certain waits on the meeting as a suggestion with a tick-box for each part. It never touches a meeting you've filed, kept in place or dismissed a suggestion for, never creates a folder by itself, and never retitles a meeting that came from your calendar or that you named. If the engine can't be reached you still get a suggestion from the library alone. "Suggest folder, title & labels" in a meeting's ⋯ menu asks on demand, and "Organise Inbox meetings now" in Settings does the whole Inbox
 - The folder picker in the post-recording and Organise sheets shows the best three matches with the reason for each ("All 8 of Priya's filed meetings are here", "Same recurring meeting as 5 filed here") and says plainly when one is a guess
@@ -33,6 +35,7 @@ versioned with [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Changed
 - Meeting Details now says which engine and model wrote the summary ("Summary by OpenAI · gpt-5-mini"). Meetings summarised before this don't show it until their summary is next written
 - Under the hood, every summary engine now answers through one `chat` call (with an optional JSON mode), which the coming filing, title and chat features build on
+
 
 ## [1.11.1] - 2026-11-10
 ### Fixed
@@ -312,7 +315,8 @@ versioned with [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Microphone device selection in Settings
 - Resume recording for existing meetings
 
-[Unreleased]: https://github.com/Coysh/vibe-meetings/compare/v1.11.1...HEAD
+[Unreleased]: https://github.com/Coysh/vibe-meetings/compare/v1.12.0...HEAD
+[1.12.0]: https://github.com/Coysh/vibe-meetings/compare/v1.11.1...v1.12.0
 [1.11.1]: https://github.com/Coysh/vibe-meetings/compare/v1.11.0...v1.11.1
 [1.11.0]: https://github.com/Coysh/vibe-meetings/compare/v1.10.0...v1.11.0
 [1.10.0]: https://github.com/Coysh/vibe-meetings/compare/v1.9.1...v1.10.0

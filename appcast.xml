@@ -4,6 +4,14 @@
         <title>VibeMeetings Updates</title>
         <language>en</language>
         <item>
+            <title>1.12.0</title>
+            <pubDate>Sun, 20 Dec 2026 07:48:20 +0000</pubDate>
+            <sparkle:version>202612200746</sparkle:version>
+            <sparkle:shortVersionString>1.12.0</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
+            <enclosure url="https://github.com/Coysh/vibe-meetings/releases/download/v1.12.0/VibeMeetings.zip" length="16701064" type="application/octet-stream" sparkle:edSignature="r4VqgNqdzw1oRtzra4TQZbdeffxlv4+SMYDz9+Ah7EvtAQcehymlboTqfQnyGF9CqvvYPMZTy1Pe6p7deSuPBA=="/>
+        </item>
+        <item>
             <title>1.11.1</title>
             <pubDate>Tue, 10 Nov 2026 17:43:44 +0000</pubDate>
             <sparkle:version>202611101707</sparkle:version>
