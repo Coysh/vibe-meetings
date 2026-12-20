@@ -36,6 +36,10 @@ enum Tokens {
     static let sectionTitle = Font.system(.subheadline).weight(.semibold)
     static let rowTitle = Font.system(.body).weight(.medium)
     static let secondary = Font.system(.callout)
+    /// Reading text, small print and code, so views don't reach for raw sizes.
+    static let body = Font.system(.body)
+    static let caption = Font.system(.caption)
+    static let mono = Font.system(.callout, design: .monospaced)
 
     // MARK: Metrics
 

@@ -133,7 +133,7 @@ struct MeetingListView: View {
                         .font(.system(size: 15, weight: .medium))
                         .foregroundStyle(.secondary)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.icon)
                 .help(scope.isFolder ? "Search this folder (⌥⌘F searches everything)" : "Search meetings (⌥⌘F)")
                 .accessibilityLabel("Search meetings")
 
@@ -144,7 +144,7 @@ struct MeetingListView: View {
                         .font(.system(size: 15, weight: .medium))
                         .foregroundStyle(isSelecting ? Color.accentColor : .secondary)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.icon)
                 .disabled(items.isEmpty)
                 .help("Select meetings, to improve their transcripts")
                 .accessibilityLabel("Select meetings")
@@ -273,7 +273,7 @@ struct MeetingListView: View {
             ForEach(sections) { section in
                 Section {
                     ForEach(section.items) { item in
-                        MeetingRow(item: item, isChecked: isSelecting ? selection.contains(item.id) : nil)
+                        MeetingRow(item: item, showsFolder: scope == .all, isChecked: isSelecting ? selection.contains(item.id) : nil)
                             .tag(item.id)
                             .listRowInsets(EdgeInsets(top: 1, leading: 0, bottom: 1, trailing: 0))
                             .listRowSeparator(.hidden)
@@ -422,8 +422,24 @@ struct MeetingRow: View {
     var showsDate = false
     /// A small orange tag before the time ("No summary").
     var flag: String? = nil
+    /// Name the folder it's filed in (for lists that mix folders).
+    var showsFolder = false
     /// In select mode, whether this row is ticked; nil when not selecting.
     var isChecked: Bool? = nil
+
+    /// The summary's TL;DR and any saved filing suggestion, read once per change by a cache, never in `body`.
+    @State private var extras: MeetingRowExtrasCache.Extras?
+
+    private var inInbox: Bool {
+        item.folderURL.deletingLastPathComponent().standardizedFileURL == env.rootURL.standardizedFileURL
+    }
+
+    /// The summary engine has said where this Inbox meeting belongs, and nobody has acted on it.
+    private var hasSuggestion: Bool {
+        guard inInbox, let stored = extras?.analysis, stored.analysis.folder != nil else { return false }
+        if let acted = item.meeting.filing, acted.at >= stored.date { return false }
+        return true
+    }
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.m) {
@@ -434,18 +450,54 @@ struct MeetingRow: View {
                     .accessibilityLabel(isChecked ? "Selected" : "Not selected")
             }
             VStack(alignment: .leading, spacing: 2) {
-                Text(item.meeting.title)
-                    .font(Tokens.rowTitle)
-                    .lineLimit(1)
+                HStack(spacing: 6) {
+                    Circle()
+                        .fill(item.meeting.resolvedType.badgeColor)
+                        .frame(width: 7, height: 7)
+                        .help(item.meeting.resolvedType == .oneOnOne ? "1:1" : "Group meeting")
+                        .accessibilityHidden(true)
+                    Text(item.meeting.title)
+                        .font(Tokens.rowTitle)
+                        .lineLimit(1)
+                }
                 if !item.subtitle.isEmpty {
                     Text(item.subtitle)
                         .font(Tokens.secondary)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
+                if let preview = extras?.preview {
+                    Text(preview)
+                        .font(Tokens.caption)
+                        .foregroundStyle(.tertiary)
+                        .lineLimit(1)
+                }
             }
             Spacer(minLength: Tokens.Space.m)
             if let flag { Badge(text: flag, color: .orange) }
+            if hasSuggestion {
+                Image(systemName: "sparkles")
+                    .font(Tokens.secondary)
+                    .foregroundStyle(Color.accentColor)
+                    .help("A folder has been suggested for this meeting")
+                    .accessibilityLabel("Folder suggested")
+            }
+            if showsFolder {
+                Text(inInbox ? "Inbox" : item.folderURL.deletingLastPathComponent().lastPathComponent)
+                    .font(Tokens.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2)
+                    .background(Tokens.raised, in: Capsule())
+                    .frame(maxWidth: 160)
+            }
+            if let duration = item.meeting.duration {
+                Text(Self.shortDuration(duration))
+                    .font(Tokens.secondary)
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+            }
             transcriptState
             Group {
                 if showsDate {
@@ -463,6 +515,15 @@ struct MeetingRow: View {
         .contentShape(Rectangle())
         .hoverHighlight()
         .accessibilityElement(children: .combine)
+        .task(id: "\(item.folderURL.path)#\(env.analysisService.revision)") {
+            extras = await MeetingRowExtrasCache.shared.extras(for: item.folderURL)
+        }
+    }
+
+    /// "45m", "1h 5m".
+    private static func shortDuration(_ interval: TimeInterval) -> String {
+        let minutes = max(1, Int((interval / 60).rounded()))
+        return minutes < 60 ? "\(minutes)m" : "\(minutes / 60)h \(minutes % 60)m"
     }
 
     /// A sparkle once the transcript has been transcribed again from the recording; a spinner while that's happening.
@@ -556,7 +617,7 @@ private struct NextUpSection: View {
                     Button(action: onRefresh) {
                         Image(systemName: "arrow.clockwise")
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.icon)
                     .foregroundStyle(.secondary)
                     .help("Refresh from your calendar")
                     .accessibilityLabel("Refresh calendar")
@@ -567,7 +628,7 @@ private struct NextUpSection: View {
                         Image(systemName: linksOnly ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
                     }
                     .menuStyle(.button)
-                    .buttonStyle(.plain)
+                    .buttonStyle(.icon)
                     .menuIndicator(.hidden)
                     .foregroundStyle(linksOnly ? Color.accentColor : .secondary)
                     .fixedSize()
@@ -616,5 +677,63 @@ private struct NextUpSection: View {
         }
         .buttonStyle(.plain)
         .foregroundStyle(.secondary)
+    }
+}
+
+/// What a list row shows beyond the meeting file itself: the summary's one-line gist and any saved
+/// filing suggestion. Remembered per folder and refreshed when either file changes, so scrolling a
+/// long list reads each file once.
+actor MeetingRowExtrasCache {
+    static let shared = MeetingRowExtrasCache()
+
+    struct Extras: Sendable {
+        var preview: String?
+        var analysis: StoredAnalysis?
+    }
+
+    private struct Entry {
+        var summaryStamp: Date?
+        var analysisStamp: Date?
+        var extras: Extras
+    }
+
+    private var entries: [String: Entry] = [:]
+
+    func extras(for folder: URL) -> Extras {
+        let summaryURL = folder.appendingPathComponent(MeetingFolder.summaryFilename)
+        let analysisURL = folder.appendingPathComponent(StoredAnalysis.fileName)
+        let summaryStamp = Self.modified(summaryURL)
+        let analysisStamp = Self.modified(analysisURL)
+        if let entry = entries[folder.path], entry.summaryStamp == summaryStamp, entry.analysisStamp == analysisStamp {
+            return entry.extras
+        }
+        var extras = Extras()
+        if summaryStamp != nil, let text = try? String(contentsOf: summaryURL, encoding: .utf8) {
+            extras.preview = Self.preview(from: text)
+        }
+        if analysisStamp != nil { extras.analysis = StoredAnalysis.load(from: folder) }
+        entries[folder.path] = Entry(summaryStamp: summaryStamp, analysisStamp: analysisStamp, extras: extras)
+        return extras
+    }
+
+    private static func modified(_ url: URL) -> Date? {
+        (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+    }
+
+    /// The TL;DR, or failing that the first paragraph, as plain text on one line.
+    static func preview(from markdown: String) -> String? {
+        var text = SummarySections.parse(markdown).tldr
+        if text == nil {
+            for block in MarkdownBlocks.parse(markdown) {
+                if case .paragraph(let p) = block { text = p; break }
+            }
+        }
+        guard let text else { return nil }
+        let styled = (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
+        let plain = (styled.map { String($0.characters) } ?? text)
+            .replacingOccurrences(of: "\n", with: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !plain.isEmpty else { return nil }
+        return String(plain.prefix(200))
     }
 }
