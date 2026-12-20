@@ -614,6 +614,20 @@ struct MeetingDetailView: View {
         }
     }
 
+    /// "OpenAI · gpt-5-mini". Meetings made before this was recorded carry the placeholder
+    /// `ollama` / `1`, which says nothing about who wrote the summary, so it's not shown.
+    private func summaryWriterLabel(_ meeting: Meeting) -> String? {
+        guard let ref = meeting.summarizationEngine, ref.version != "1" else { return nil }
+        let name: String
+        switch ref.kind {
+        case OpenAIEngine.kind: name = "OpenAI"
+        case OllamaEngine.kind: name = "Ollama"
+        case ClaudeCodeEngine.kind: name = "Claude Code"
+        default: name = ref.kind
+        }
+        return "\(name) · \(ref.version)"
+    }
+
     @ViewBuilder
     private func recordingDetails(meeting: Meeting) -> some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -621,6 +635,9 @@ struct MeetingDetailView: View {
             Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 6) {
                 GridRow { Text("Transcribed with").foregroundStyle(.secondary); Text(meeting.transcriptionEngine.kind) }
                 GridRow { Text("Model").foregroundStyle(.secondary); Text(meeting.modelId) }
+                if let writer = summaryWriterLabel(meeting) {
+                    GridRow { Text("Summary by").foregroundStyle(.secondary); Text(writer) }
+                }
                 if let folder = handle?.folderURL {
                     GridRow {
                         Text("Folder").foregroundStyle(.secondary)

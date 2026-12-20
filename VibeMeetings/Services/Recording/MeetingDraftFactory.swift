@@ -76,7 +76,7 @@ enum MeetingDraftFactory {
             title: title,
             startedAt: startedAt,
             transcriptionEngine: EngineRef(kind: type(of: env.activeTranscriptionEngine).kind, version: "1"),
-            summarizationEngine: EngineRef(kind: "ollama", version: "1"),
+            summarizationEngine: nil,   // set once a summary is written, to the engine and model that wrote it
             modelId: env.selectedModelId,
             calendarEventID: event?.id,
             calendarSeriesID: event?.seriesID,

@@ -324,7 +324,7 @@ struct MeetingTriageView: View {
             if let target = try await filer.destination(
                 for: folderChoice, newFolderPath: newFolderPath, meeting: meeting, folders: availableFolders
             ) {
-                try await filer.move(meetingID: meeting.id, currentFolder: entry.folderURL, to: target)
+                try await filer.move(meetingID: meeting.id, to: target)
             }
         }
 

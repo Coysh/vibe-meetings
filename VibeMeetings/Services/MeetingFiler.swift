@@ -84,9 +84,12 @@ struct MeetingFiler {
         }
     }
 
-    /// Moves the meeting into `destination` unless it is already there.
-    func move(meetingID: UUID, currentFolder: URL, to destination: URL) async throws {
-        guard destination.standardizedFileURL != currentFolder.deletingLastPathComponent().standardizedFileURL else { return }
+    /// Moves the meeting into `destination` unless it is already there. Where the
+    /// meeting is *now* is read from the store, not passed in: saving details
+    /// first can rename its folder, which would leave a caller's URL stale.
+    func move(meetingID: UUID, to destination: URL) async throws {
+        let current = try await env.meetingStore.openMeeting(id: meetingID).folderURL
+        guard destination.standardizedFileURL != current.deletingLastPathComponent().standardizedFileURL else { return }
         let tree = await env.meetingStore.currentTree()
         guard let target = tree.node(at: destination) else {
             throw FilingError.destinationMissing(destination.lastPathComponent)

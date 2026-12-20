@@ -14,6 +14,7 @@ let package = Package(
         .target(name: "VMSummarization", dependencies: ["VMCore"]),
         // Developer tool (not linked into the app): exercises the Claude Code engine from Terminal.
         .executableTarget(name: "vm-claude-check", dependencies: ["VMSummarization", "VMCore"]),
+        .testTarget(name: "VMSummarizationTests", dependencies: ["VMSummarization", "VMCore"]),
     ],
     swiftLanguageModes: [.v6]
 )
